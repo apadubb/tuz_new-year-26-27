@@ -1,0 +1,84 @@
+﻿<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ТЮЗ — Ёлки 2026–2027 • 97 сезон</title>
+<link rel="stylesheet" href="styles.css?v=25">
+</head>
+<body>
+
+<header class="topbar">
+  <span class="title">ЁЛКИ 2026–2027 <span class="dot">•</span> ТЮЗ <span class="dot">•</span> 97 сезон</span>
+  <button id="btnUpdate" class="btn btn-run">Актуализировать</button>
+  <span id="lastRun" class="last-run" hidden></span>
+  <button id="btnStop" class="btn btn-ghost" hidden>Остановить</button>
+</header>
+
+<section class="filters">
+  <div class="filter-title">Какие спектакли показать</div>
+  <label class="check">
+    <input type="checkbox" data-show="finist" checked>
+    <span>Финист — Ясный сокол и Горыныч Змей (6+)</span>
+  </label>
+  <label class="check">
+    <input type="checkbox" data-show="posoh" checked>
+    <span>Волшебный посох (4+)</span>
+  </label>
+</section>
+
+<section class="viewbar">
+  <label class="radio"><input type="radio" name="mode" value="all" checked><span>Все показы</span></label>
+  <label class="radio"><input type="radio" name="mode" value="pairs"><span>Календарь с местами рядом</span></label>
+  <label class="radio"><input type="radio" name="mode" value="social"><span>Ссылки для соцсетей</span></label>
+</section>
+
+<main class="wrap">
+  <div class="problem" id="problem" hidden></div>
+
+  <table class="grid" id="grid">
+    <thead>
+      <tr class="hrow">
+        <th class="c-num">№</th>
+        <th class="c-show">Спектакль</th>
+        <th class="c-date">Дата</th>
+        <th class="c-time">Время</th>
+        <th class="c-seats">Места</th>
+        <th class="c-vk">Билеты ВК</th>
+        <th class="c-link">Сайт ТЮЗа</th>
+      </tr>
+    </thead>
+    <tbody id="tableBody">
+      <tr><td colspan="7" class="empty">Загрузка…</td></tr>
+    </tbody>
+  </table>
+
+  <section id="calendar" class="calendar" hidden></section>
+
+  <section id="social" class="social" hidden></section>
+
+  <details class="proxy-box">
+    <summary>Штука для скрипта, которую не надо трогать</summary>
+    <div class="proxy-body">
+      <p>
+        Здесь лучше ничего не менять. Сайт работает через сервис
+        <a href="https://dash.cloudflare.com" target="_blank" rel="noopener">dash.cloudflare.com</a>
+        по адресу <code>https://tyuz-proxy.apadubb.workers.dev/</code> — этот адрес уже вшит в код.
+        Если проверка вдруг перестанет показывать места, впишите сюда новый адрес и нажмите «Сохранить».
+      </p>
+      <div class="proxy-row">
+        <input id="proxyInput" type="text" spellcheck="false"
+               placeholder="https://ваш-воркер.workers.dev/?url=">
+        <button id="proxySave" class="btn btn-small">Сохранить</button>
+        <button id="proxyClear" class="btn btn-small btn-quiet">Вернуть встроенный</button>
+      </div>
+    </div>
+  </details>
+</main>
+
+<script src="data/shows.js?v=25"></script>
+<script src="data/links.js?v=25"></script>
+<script src="parser.js?v=25"></script>
+<script src="app.js?v=25"></script>
+</body>
+</html>
