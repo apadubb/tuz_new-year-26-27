@@ -5,7 +5,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '25';
+  var VERSION = '26';
   var P = window.TyuzParser;
   var STORAGE_KEY = 'tyuz-seats-v' + VERSION;
   var PROXY_KEY = 'tyuz-proxy';

@@ -332,7 +332,7 @@ td.vk, td.link { white-space: nowrap; }
 
 /* ---------- календарь ---------- */
 
-.calendar { width: 100%; margin: 0; }
+.calendar { width: 80%; max-width: 960px; margin: 0; }
 
 .cal-show { margin-bottom: 26px; }
 .cal-title {
