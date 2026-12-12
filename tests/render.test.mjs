@@ -1,4 +1,4 @@
-﻿import { loadSite } from './helpers.mjs';
+import { loadSite } from './helpers.mjs';
 
 const site = loadSite();
 await new Promise((r) => setTimeout(r, 50));
@@ -8,7 +8,6 @@ const chips = () => site.chips();
 const countRows = () => (body().match(/<tr data-show=/g) || []).length;
 const rows = site.api().getRows();
 const posohRows = rows.filter((r) => r.showKey === 'posoh').length;
-const btn = site.sandbox.document.getElementById('btnUpdate');
 
 const checks = [];
 const push = (name, pass, extra = '') => checks.push([name, pass, extra]);
@@ -17,7 +16,26 @@ push('строк 87', rows.length === 87 && countRows() === 87, `${countRows()}`
 push('колонок 7 в каждой строке', (body().match(/<td/g) || []).length === rows.length * 7);
 push('нет отдельной колонки «Неделя»', !body().includes('>Неделя<'));
 push('дата со днём недели', body().includes('19 декабря, сб'));
-push('колонка называется «Сайт ТЮЗа»', body().includes('>оригинал<'));
+push('в колонке «Сайт ТЮЗа» ссылка «билеты»', body().includes('>билеты<'));
+
+/* Готовим результаты: у всех показов места рядом, кроме двух.
+   В подборку для соцсетей должны попасть только показы с местами рядом. */
+const seed = site.api();
+const seedBind = seed.binding();
+const idAt = (iso, time, showKey) => {
+  const i = rows.findIndex((r) => r.iso === iso && r.time === time && r.showKey === showKey);
+  return i < 0 ? null : seedBind[i];
+};
+rows.forEach((r, i) => {
+  const id = seedBind[i];
+  if (id) seed.results[id] = { state: 'ok', seats: 4, adjacent: true, title: 'x', iso: r.iso, time: r.time };
+});
+const noPairsId = idAt('2026-12-20', '11:00', 'finist');
+if (noPairsId) seed.results[noPairsId] = { state: 'ok', seats: 2, adjacent: false };
+const otherNoPairsId = idAt('2026-12-21', '14:30', 'finist');
+if (otherNoPairsId) seed.results[otherNoPairsId] = { state: 'ok', seats: 2, adjacent: false };
+const soldOutId = idAt('2026-12-21', '11:00', 'finist');
+if (soldOutId) seed.results[soldOutId] = { state: 'none', seats: 0, adjacent: false };
 
 /* режим «Ссылки для соцсетей» */
 site.modeInput.value = 'social';
@@ -27,7 +45,16 @@ const allShows = { finist: true, posoh: true };
 const vkText = site.api().socialText(allShows, 'vk');
 const tgText = site.api().socialText(allShows, 'tg');
 
+const dayBlock = (text, header) => {
+  const start = text.indexOf(header);
+  if (start < 0) return '';
+  const from = start + header.length;
+  const end = text.indexOf('\n\n', from);
+  return text.slice(from, end < 0 ? undefined : end);
+};
+
 push('два блока для соцсетей', soc.includes('Для ВКонтакте') && soc.includes('Для Телеграма'));
+push('текст лежит в редактируемом поле', soc.includes('<textarea class="soc-text"') && !soc.includes('<pre class="soc-text"'));
 push('в соцрежиме таблица скрыта', site.sandbox.document.getElementById('grid').hidden === true);
 push('в ВК-блоке короткие ссылки', vkText.includes('11:00 vk.cc/'));
 push('ВК: заголовок и хвост', vkText.startsWith('🎟 Есть места!') && vkText.includes('#тюзекб #культураекб'));
@@ -39,6 +66,10 @@ push('ТГ: неразрывные пробелы', tgText.includes('\u00a0ТЮ�
 push('ТГ: markdown-ссылки', tgText.includes('[11:00](https://uraltuz.ru/sales/showhall.php?showid='));
 push('ТГ: жирные даты', tgText.includes('**19 ДЕКАБРЯ • СБ**'));
 push('ТГ: месяцы', tgText.includes('**ДЕКАБРЬ**') && tgText.includes('**ЯНВАРЬ**'));
+push('ТГ: месяц без пустой строки перед датой',
+  tgText.includes('**ДЕКАБРЬ**\n**19 ДЕКАБРЯ • СБ**'));
+push('ТГ: январь без пустой строки перед датой',
+  tgText.includes('**ЯНВАРЬ**\n**2 ЯНВАРЯ • СБ**'));
 push('ТГ: без цитат', !tgText.includes('> '));
 const day23 = tgText.indexOf('23 ДЕКАБРЯ');
 const pos23 = tgText.indexOf('Волшебный посох', day23);
@@ -46,9 +77,24 @@ const fin23 = tgText.indexOf('Финист', day23);
 push('в дне с двумя спектаклями Посох первый', pos23 > -1 && pos23 < fin23, `${pos23}/${fin23}`);
 push('пустая строка между спектаклями', tgText.includes('\n\nФинист — Ясный сокол'));
 push('ТГ: купон в конце', tgText.trim().endsWith('+7(343)388-07-32'));
+
+/* фильтр «только где есть места рядом» */
+const day20tg = dayBlock(tgText, '**20 ДЕКАБРЯ • ВС**');
+push('ТГ: показ с местами, но не рядом, в подборку не попал',
+  day20tg.includes('14:30') && day20tg.includes('18:00') && !day20tg.includes('11:00'), day20tg);
+const day20vk = dayBlock(vkText, '20 ДЕКАБРЯ • ВС');
+push('ВК: показ с местами, но не рядом, в подборку не попал',
+  day20vk.includes('14:30') && !day20vk.includes('11:00'), day20vk);
+push('ТГ: день без мест рядом выпал целиком', !tgText.includes('21 ДЕКАБРЯ'));
+push('ВК: день без мест рядом выпал целиком', !vkText.includes('21 ДЕКАБРЯ'));
+
 site.modeInput.value = 'all';
 site.api().render();
 push('в обычном режиме соцблок скрыт', site.sandbox.document.getElementById('social').hidden === true);
+
+/* чистим подготовленные результаты, чтобы дальше проверять исходное состояние */
+Object.keys(seed.results).forEach((id) => { delete seed.results[id]; });
+site.api().render();
 
 /* кнопка копирования не должна падать ни при каком раскладе */
 const fakeBtn = { textContent: 'Скопировать', classList: { add() {}, remove() {} } };
@@ -60,6 +106,32 @@ try {
   copyThrew = e.message;
 }
 push('копирование не выбрасывает исключений', copyThrew === false, copyThrew);
+
+/* копирование: иконка остаётся иконкой, кнопка соцсети получает «Скопировано ✓» */
+const iconClasses = new Set(['copy']);
+const iconBtn = {
+  textContent: '',
+  classList: {
+    add: (c) => iconClasses.add(c),
+    remove: (c) => iconClasses.delete(c),
+    contains: (c) => iconClasses.has(c),
+  },
+};
+site.api().markCopied(iconBtn, null);
+push('иконка после копирования не превращается в текст', iconBtn.textContent === '', iconBtn.textContent);
+push('иконка после копирования зелёная', iconClasses.has('copied'));
+const labelClasses = new Set();
+const labelBtn = {
+  textContent: 'Скопировать',
+  classList: {
+    add: (c) => labelClasses.add(c),
+    remove: (c) => labelClasses.delete(c),
+    contains: (c) => labelClasses.has(c),
+  },
+};
+site.api().markCopied(labelBtn, 'Скопировано ✓');
+push('у кнопки соцсети появляется «Скопировано ✓»', labelBtn.textContent === 'Скопировано ✓', labelBtn.textContent);
+
 push('нет колонки «Зал»', !body().includes('>Зал<'));
 push('есть колонка «Спектакль»', body().includes('Волшебный посох') && body().includes('Финист'));
 push('дата словами', body().includes('19 декабря') && body().includes('2 января'));
@@ -74,7 +146,9 @@ push('время знает спектакль', body().includes('time t-1100 s-
 push('статус «надо актуализировать»', body().includes('надо актуализировать'));
 push('цвета времени 11:00 / 14:30 / 17:00',
   body().includes('time t-1100') && body().includes('time t-1430') && body().includes('time t-1700'));
-push('кнопка по умолчанию «Актуализировать»', btn.textContent === 'Актуализировать', btn.textContent);
+push('кнопка по умолчанию «Актуализировать»',
+  site.sandbox.document.getElementById('btnLabel').textContent === 'Актуализировать',
+  site.sandbox.document.getElementById('btnLabel').textContent);
 push('счётчика «проверено» больше нет', !chips().includes('проверено'), chips());
 push('нет старой формулировки «с местами рядом»', !body().includes('с местами рядом'));
 push('есть неразрывные пробелы в названии', body().includes('Финист\u00a0— Ясный сокол и\u00a0Горыныч Змей'));
@@ -136,7 +210,7 @@ const cal = site.calendar();
 push('в календаре жирное время', cal.includes('cal-time has'));
 push('день с местами рядом выделен', cal.includes('cal-day has'));
 push('в календаре есть дата 22', cal.includes('>22<'));
-push('заголовки дней недели ПН..ВС', cal.includes('>ПН<') && cal.includes('>ВС<'));
+push('подписи дней недели над календарём', cal.includes('>ПН<') && cal.includes('>ВС<'));
 push('сетка по неделям целиком (28 + 21 день)',
   (cal.match(/class="cal-day/g) || []).length === 49,
   (cal.match(/class="cal-day/g) || []).length);

@@ -1,18 +1,22 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ТЮЗ — Ёлки 2026–2027 • 97 сезон</title>
-<link rel="stylesheet" href="styles.css?v=26">
+<link rel="stylesheet" href="styles.css?v=40">
 </head>
 <body>
 
 <header class="topbar">
   <span class="title">ЁЛКИ 2026–2027 <span class="dot">•</span> ТЮЗ <span class="dot">•</span> 97 сезон</span>
-  <button id="btnUpdate" class="btn btn-run">Актуализировать</button>
-  <span id="lastRun" class="last-run" hidden></span>
-  <button id="btnStop" class="btn btn-ghost" hidden>Остановить</button>
+  <div class="run-area" id="runArea">
+    <button id="btnUpdate" class="run-hit" type="button"
+            aria-label="Актуализировать — проверить свободные места"></button>
+    <span id="btnLabel" class="run-label">Актуализировать</span>
+    <button id="btnStop" class="stop-btn" type="button" hidden>Остановить проверку</button>
+    <span id="lastRun" class="last-run" hidden></span>
+  </div>
 </header>
 
 <section class="filters">
@@ -28,9 +32,22 @@
 </section>
 
 <section class="viewbar">
-  <label class="radio"><input type="radio" name="mode" value="all" checked><span>Все показы</span></label>
-  <label class="radio"><input type="radio" name="mode" value="pairs"><span>Календарь с местами рядом</span></label>
-  <label class="radio"><input type="radio" name="mode" value="social"><span>Ссылки для соцсетей</span></label>
+  <div class="filter-title">В каком виде отобразить</div>
+  <div class="segmented" id="segmented" role="radiogroup" aria-label="В каком виде отобразить">
+    <span id="segThumb" class="seg-thumb" aria-hidden="true"></span>
+    <label class="segment">
+      <input type="radio" name="mode" value="all" checked>
+      <span>Все показы</span>
+    </label>
+    <label class="segment">
+      <input type="radio" name="mode" value="pairs">
+      <span>Календарь с местами рядом</span>
+    </label>
+    <label class="segment">
+      <input type="radio" name="mode" value="social">
+      <span>Ссылки для соцсетей</span>
+    </label>
+  </div>
 </section>
 
 <main class="wrap">
@@ -76,9 +93,9 @@
   </details>
 </main>
 
-<script src="data/shows.js?v=26"></script>
-<script src="data/links.js?v=26"></script>
-<script src="parser.js?v=26"></script>
-<script src="app.js?v=26"></script>
+<script src="data/shows.js?v=40"></script>
+<script src="data/links.js?v=40"></script>
+<script src="parser.js?v=40"></script>
+<script src="app.js?v=40"></script>
 </body>
 </html>

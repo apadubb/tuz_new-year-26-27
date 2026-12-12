@@ -1,4 +1,4 @@
-﻿/*
+/*
  * app.js — таблица сеансов и проверка мест.
  * Обычный скрипт: работает и при открытии файла двойным щелчком.
  */
@@ -36,6 +36,7 @@
   var linkByShowid = {};
 
   var running = false;
+  var runSeq = 0;
   var stopRequested = false;
   var startedAt = 0;
   var lastRunAt = 0;
@@ -145,12 +146,22 @@
 
   /* ---------------- сеть ---------------- */
 
+  var activeAbort = null;
+
   function fetchWithTimeout(url) {
     var ctrl = new AbortController();
+    activeAbort = ctrl;
     var timer = setTimeout(function () { ctrl.abort(); }, REQUEST_TIMEOUT);
     return fetch(url, { signal: ctrl.signal, cache: 'no-store', redirect: 'follow' })
-      .then(function (res) { clearTimeout(timer); return res; },
-            function (err) { clearTimeout(timer); throw err; });
+      .then(function (res) {
+        clearTimeout(timer);
+        if (activeAbort === ctrl) activeAbort = null;
+        return res;
+      }, function (err) {
+        clearTimeout(timer);
+        if (activeAbort === ctrl) activeAbort = null;
+        throw err;
+      });
   }
 
   function fetchShowHtml(url) {
@@ -282,7 +293,7 @@
     if (res.state === 'none') return '<span class="pill pill-none">нет мест</span>';
 
     var tipErr = escapeHtml(res.detail || res.error || '');
-    return '<span class="pill pill-err" title="' + tipErr + '">ошибка</span>';
+    return '<span class="pill pill-err" title="' + tipErr + '">ошибка, актуализируйте</span>';
   }
 
   var TIME_CLASS = { '11:00': 't-1100', '14:00': 't-1400', '14:30': 't-1430', '17:00': 't-1700', '18:00': 't-1800' };
@@ -308,6 +319,7 @@
       if (els.social) els.social.hidden = true;
       if (els.calendar) els.calendar.hidden = false;
       renderChips();
+      updateStuckHeader();
       return;
     }
 
@@ -317,6 +329,7 @@
       if (els.calendar) els.calendar.hidden = true;
       if (els.social) els.social.hidden = false;
       renderChips();
+      updateStuckHeader();
       return;
     }
 
@@ -344,11 +357,11 @@
         : '<span class="pending">—</span>';
       var linkCell = link
         ? copyButton(link.url) +
-          '<a class="ticket" href="' + link.url + '" target="_blank" rel="noopener">оригинал</a>'
+          '<a class="ticket" href="' + link.url + '" target="_blank" rel="noopener">билеты</a>'
         : '<span class="pending">—</span>';
 
       parts.push(
-        '<tr data-show="' + row.showKey + '">' +
+        '<tr data-show="' + row.showKey + '"' + (firstOfDate ? ' class="day-start"' : '') + '>' +
           '<td class="num">' + (row.idx + 1) + '</td>' +
           '<td class="show">' + escapeHtml(meta.short || '') + '</td>' +
           '<td class="date' + (firstOfDate ? ' first' : '') + '">' + formatDate(row.iso) + ', ' +
@@ -369,6 +382,7 @@
       '<tr><td colspan="7" class="empty">' + emptyText + '</td></tr>';
 
     renderChips();
+    updateStuckHeader();
   }
 
   /* ---------------- ссылки для соцсетей ---------------- */
@@ -393,7 +407,7 @@
   /* Тексты подборки. В телеграме неразрывные пробелы, в ВК их быть не должно. */
 
   var TG_P1 = 'В' + NB + 'ТЮЗе сыграют сотню новогодних спектаклей. Чтобы вы не' + NB +
-    'листали длинную афишу, мы' + NB + 'подобрали показы, где ещё можно сесть рядом. ' +
+    'листали длинную афишу, мы' + NB + 'подобрали показы, где ещё можно взять места рядом. ' +
     'Подборка актуальна на' + NB + 'момент публикации' + NB + ':)';
 
   var TG_P2 = 'Приглашаем на' + NB + 'ёлки и' + NB + 'напоминаем, что для' + NB +
@@ -407,7 +421,7 @@
     '9:00 до' + NB + '19:00. Можно позвонить: +7(343)388-07-32';
 
   var VK_P1 = 'В ТЮЗе сыграют сотню новогодних спектаклей. Чтобы вы не листали афишу, ' +
-    'мы подобрали показы, где ещё можно сесть рядом.';
+    'мы подобрали показы, где ещё можно взять места рядом.';
   var VK_P2 = 'Приглашаем на ёлки и напоминаем, что для входа в театр билет нужен каждому: ' +
     'и малышу, и взрослому ☃️';
   var VK_COUPON_TITLE = '🍭 Подарок по купону';
@@ -440,13 +454,34 @@
     }
   };
 
-  /** Расписание блоками: месяц — отдельный блок, каждый день — блок. */
+  /** Показ попадает в подборку, только если по нему есть ссылка и места рядом. */
+  function socialRowHasPairs(row) {
+    if (!rowLink[row.idx]) return false;
+    var res = resultOf(row);
+    return Boolean(res && res.state === 'ok' && res.adjacent);
+  }
+
+  /** Что показать вместо расписания, пока подходящих показов нет. */
+  function socialEmptyLine() {
+    if (running) return 'Проверяю, где есть места рядом…';
+    var checked = Object.keys(results).some(function (id) {
+      return results[id] && results[id].state !== 'busy';
+    });
+    return checked
+      ? 'Показов с местами рядом сейчас нет.'
+      : 'Нажмите «Актуализировать» — здесь появятся показы, где есть места рядом.';
+  }
+
+  /**
+   * Расписание блоками: каждый день — отдельный блок.
+   * В телеграме месяц — первая строка блока первого дня, без пустой строки после него.
+   */
   function scheduleBlocks(shows, style, format) {
     var days = {};
     var order = [];
 
     rows.forEach(function (row) {
-      if (!shows[row.showKey]) return;
+      if (!shows[row.showKey] || !socialRowHasPairs(row)) return;
       if (!days[row.iso]) { days[row.iso] = []; order.push(row.iso); }
       days[row.iso].push(row);
     });
@@ -458,18 +493,18 @@
     order.forEach(function (iso) {
       var month = Number(iso.slice(5, 7));
       var dayRows = days[iso].slice().sort(function (a, b) { return a.time.localeCompare(b.time); });
+      var block = [];
 
       if (style === 'tg' && month !== lastMonth) {
-        blocks.push({ lines: [format.month(month === 12 ? 'ДЕКАБРЬ' : 'ЯНВАРЬ')] });
+        block.push(format.month(month === 12 ? 'ДЕКАБРЬ' : 'ЯНВАРЬ'));
         lastMonth = month;
       }
       if (style === 'vk' && month === 1 && lastMonth !== 1) {
         blocks.push({ lines: ['🎄 ЯНВАРСКИЕ КАНИКУЛЫ 🎄'] });
         lastMonth = 1;
       }
-      if (style === 'tg') lastMonth = month;
 
-      var block = [format.date(socialDateHeader(dayRows[0]))];
+      block.push(format.date(socialDateHeader(dayRows[0])));
       var showsInDay = 0;
 
       // Посох идёт первым: его сеансы обычно раньше
@@ -502,7 +537,8 @@
 
   function socialText(shows, style) {
     var format = style === 'vk' ? SOCIAL_FORMATS.vk : SOCIAL_FORMATS.tg;
-    var schedule = blocksToText(scheduleBlocks(shows, style, format));
+    var blocks = scheduleBlocks(shows, style, format);
+    var schedule = blocks.length ? blocksToText(blocks) : socialEmptyLine();
 
     if (style === 'tg') {
       return '🎟 **Есть места!**\n\n' + TG_P1 + '\n\n' + TG_P2 + '\n\n' + schedule +
@@ -516,13 +552,20 @@
   }
 
   function socialHtml(shows) {
-    var schedule = blocksToHtml(scheduleBlocks(shows, 'tg', SOCIAL_FORMATS.html));
+    var blocks = scheduleBlocks(shows, 'tg', SOCIAL_FORMATS.html);
+    var schedule = blocks.length ? blocksToHtml(blocks) : escapeHtml(socialEmptyLine());
     return '🎟 <b>Есть места!</b><br><br>' + TG_P1 + '<br><br>' + TG_P2 + '<br><br>' +
       schedule + '<br><br>🍭 <b>Подарок по' + NB + 'купону</b><br>' +
       TG_COUPON_TEXT + '<br><br>' + TG_COUPON_TAIL;
   }
 
   var socialPayload = { vk: '', tg: '', tgHtml: '' };
+
+  /** Текст в поле можно править: копируется то, что в нём сейчас. */
+  function socialField(value, kind, label) {
+    return '<textarea class="soc-text" spellcheck="false" data-soc-kind="' + kind +
+      '" aria-label="' + label + '">' + escapeHtml(value) + '</textarea>';
+  }
 
   function renderSocial(shows) {
     if (!els.social) return;
@@ -531,21 +574,32 @@
     socialPayload.tg = socialText(shows, 'tg');
     socialPayload.tgHtml = socialHtml(shows);
 
+    // Пока идёт проверка, вместо «Скопировать» показываем, когда будет готово.
+    var copyLabel = running && progressText ? progressText : 'Скопировать';
+
     els.social.innerHTML =
       '<div class="soc-block">' +
-        '<div class="soc-head">' +
+        '<div class="soc-head" data-social-copy="vk" role="button" tabindex="0" ' +
+             'aria-label="Скопировать текст для ВКонтакте">' +
           '<span class="soc-title">Для ВКонтакте</span>' +
-          '<button type="button" class="btn btn-small" data-social-copy="vk">Скопировать</button>' +
+          '<span class="soc-copy">' + escapeHtml(copyLabel) + '</span>' +
         '</div>' +
-        '<pre class="soc-text">' + escapeHtml(socialPayload.vk) + '</pre>' +
+        socialField(socialPayload.vk, 'vk', 'Текст для ВКонтакте') +
       '</div>' +
       '<div class="soc-block">' +
-        '<div class="soc-head">' +
+        '<div class="soc-head" data-social-copy="tg" role="button" tabindex="0" ' +
+             'aria-label="Скопировать текст для Телеграма">' +
           '<span class="soc-title">Для Телеграма</span>' +
-          '<button type="button" class="btn btn-small" data-social-copy="tg">Скопировать</button>' +
+          '<span class="soc-copy">' + escapeHtml(copyLabel) + '</span>' +
         '</div>' +
-        '<pre class="soc-text">' + escapeHtml(socialPayload.tg) + '</pre>' +
+        socialField(socialPayload.tg, 'tg', 'Текст для Телеграма') +
       '</div>';
+  }
+
+  /** Поле с текстом внутри того же блока, что и кнопка. */
+  function socialFieldOf(node) {
+    var block = node && node.closest ? node.closest('.soc-block') : null;
+    return block ? block.querySelector('.soc-text') : null;
   }
 
   function onSocialCopy(event) {
@@ -553,15 +607,28 @@
     while (node && node !== els.social) {
       if (node.getAttribute && node.getAttribute('data-social-copy')) {
         event.preventDefault();
-        if (node.getAttribute('data-social-copy') === 'vk') {
-          copyPlan(socialPayload.vk, node, null);
-        } else {
-          copyPlan(socialPayload.tg, node, socialPayload.tgHtml);
-        }
+        var kind = node.getAttribute('data-social-copy');
+        var block = node.closest ? node.closest('.soc-block') : null;
+        var labelNode = block ? block.querySelector('.soc-copy') : null;
+        var field = socialFieldOf(node);
+        var value = field ? field.value : (kind === 'vk' ? socialPayload.vk : socialPayload.tg);
+        // Форматированный вариант годится, только пока текст не правили руками.
+        var html = kind === 'tg' && value === socialPayload.tg ? socialPayload.tgHtml : null;
+        copyPlan(value, labelNode || node, html, 'Скопировано ✓');
         return;
       }
       node = node.parentNode;
     }
+  }
+
+  /** Enter/Space на шапке блока — то же, что клик по ней. */
+  function onSocialKey(event) {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    var node = event.target;
+    var head = node && node.closest ? node.closest('.soc-head') : null;
+    if (!head || !head.getAttribute('data-social-copy')) return;
+    event.preventDefault();
+    head.click();
   }
 
   /* ---------------- календарь ---------------- */
@@ -625,6 +692,7 @@
         var cur = new Date(t);
         var iso = isoOf(cur);
         var month = cur.getUTCMonth();
+        // Месяц — только на первом дне сетки и на 1 января.
         var monthLabel = month !== prevMonth ? MONTH_SHORT[month] : '';
         prevMonth = month;
 
@@ -667,35 +735,120 @@
     els.calendar.innerHTML = out.join('') || '<p class="empty">' + text + '</p>';
   }
 
+  var progressText = '';
+  var progressPct = 0;
+
   function renderChips() {
     if (!els.lastRun) return;
-    var text = running ? '' : lastRunText();
+    var text = running ? progressText : lastRunText();
     els.lastRun.textContent = text;
     els.lastRun.hidden = !text;
   }
 
-  /* ---------------- кнопка с прогрессом ---------------- */
+  /** Синий бегунок переключателя — под выбранным сегментом. */
+  function positionThumb() {
+    var seg = els.segmented;
+    var thumb = els.segThumb;
+    if (!seg || !thumb || typeof seg.querySelector !== 'function') return;
+    var checked = seg.querySelector('input:checked');
+    if (!checked || !checked.parentNode) return;
+    var label = checked.parentNode;
+    thumb.style.left = label.offsetLeft + 'px';
+    thumb.style.width = label.offsetWidth + 'px';
+  }
+
+  /** Шапка таблицы синеет, только пока таблица прокручена под верх окна. */
+  function updateStuckHeader() {
+    var grid = els.grid;
+    if (!grid || typeof grid.getBoundingClientRect !== 'function') return;
+    if (grid.hidden) {
+      if (grid.classList) grid.classList.remove('stuck');
+      return;
+    }
+    var rect = grid.getBoundingClientRect();
+    var stuck = rect.top <= 0 && rect.bottom > 40;
+    if (grid.classList) grid.classList.toggle('stuck', stuck);
+  }
+
+  /** Заливка прогресса: чистый синий до pct, тёмный фон — после. */
+  function paintProgress(pct) {
+    progressPct = pct;
+    if (!els.runArea) return;
+    var fill = Math.max(0, Math.min(100, pct));
+    els.runArea.style.backgroundImage =
+      'linear-gradient(90deg, #2e86c8 0%, #2e86c8 ' + fill + '%, #094780 ' + fill + '%, #094780 100%)';
+  }
+
+  /** При отмене заливка откатывается назад. */
+  function rollBackProgress(done) {
+    var from = progressPct;
+    if (!from) { done(); return; }
+
+    var started = Date.now();
+
+    function frame() {
+      var k = Math.min(1, (Date.now() - started) / 420);
+      var eased = 1 - Math.pow(1 - k, 3);
+      paintProgress(from * (1 - eased));
+      if (k < 1) {
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(frame);
+        else setTimeout(frame, 16);
+      } else {
+        paintProgress(0);
+        done();
+      }
+    }
+
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(frame);
+    else setTimeout(frame, 16);
+  }
 
   function setButtonIdle() {
-    els.btnUpdate.textContent = 'Актуализировать';
-    els.btnUpdate.style.background = '';
+    progressText = '';
+    progressPct = 0;
+    if (els.runArea) els.runArea.style.backgroundImage = '';
+    if (els.btnLabel) {
+      els.btnLabel.textContent = 'Актуализировать';
+      els.btnLabel.hidden = false;
+    }
+    renderChips();
   }
 
   function setButtonProgress(done, total) {
     var pct = total ? Math.round((done / total) * 100) : 0;
-    els.btnUpdate.style.background =
-      'linear-gradient(90deg, #c9dcef ' + pct + '%, #ffffff ' + pct + '%)';
+    paintProgress(pct);
 
     if (done === 0) {
-      els.btnUpdate.textContent = 'Подождите…';
-      return;
-    }
-    if (done < total) {
+      progressText = 'Подождите…';
+    } else if (done < total) {
       var perItem = (Date.now() - startedAt) / done;
-      els.btnUpdate.textContent = 'Будет готово к ' + clockTime(Date.now() + (total - done) * perItem);
+      // + минута запаса: среднее по первым показам обычно слишком оптимистичное.
+      var eta = Date.now() + (total - done) * perItem + 60 * 1000;
+      progressText = 'Будет готово к ' + clockTime(eta);
     } else {
-      els.btnUpdate.textContent = 'Готово';
+      progressText = 'Готово';
     }
+    renderChips();
+  }
+
+  /** Рябь от точки нажатия на большой кнопке. */
+  function addRipple(btn, event) {
+    if (!btn || typeof btn.getBoundingClientRect !== 'function' ||
+        typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+    var rect = btn.getBoundingClientRect();
+    var size = Math.max(rect.width, rect.height) * 2;
+    var x = event && typeof event.clientX === 'number' && event.clientX ? event.clientX - rect.left : rect.width / 2;
+    var y = event && typeof event.clientY === 'number' && event.clientY ? event.clientY - rect.top : rect.height / 2;
+    var span = document.createElement('span');
+    span.className = 'ripple';
+    span.style.width = size + 'px';
+    span.style.height = size + 'px';
+    span.style.left = (x - size / 2) + 'px';
+    span.style.top = (y - size / 2) + 'px';
+    btn.appendChild(span);
+    setTimeout(function () {
+      if (span.parentNode) span.parentNode.removeChild(span);
+    }, 620);
   }
 
   /** Превращает разобранную страницу в строку результата. */
@@ -734,23 +887,41 @@
 
   function setRunning(value) {
     running = value;
-    els.btnUpdate.disabled = value;
-    els.btnStop.hidden = !value;
+    if (els.btnUpdate) els.btnUpdate.disabled = value;
+    if (els.btnStop) els.btnStop.hidden = !value;
+    if (els.btnLabel) els.btnLabel.hidden = value;
+    if (els.btnUpdate && els.btnUpdate.setAttribute) {
+      els.btnUpdate.setAttribute('aria-label', 'Актуализировать — проверить свободные места');
+    }
+    if (els.runArea && els.runArea.classList) els.runArea.classList.toggle('running', value);
     renderChips();
   }
 
-  function runUpdate() {
+  /** Отмена: останавливаем текущий запрос, дальше полоска откатится назад. */
+  function stopUpdate() {
+    if (!running) return;
+    stopRequested = true;
+    if (activeAbort) {
+      try { activeAbort.abort(); } catch (e) { /* запрос уже завершился */ }
+    }
+  }
+
+  function runUpdate(only) {
     if (running) return;
     stopRequested = false;
     startedAt = Date.now();
-    setRunning(true);
-    setButtonProgress(0, links.length);
-
+    var myRun = ++runSeq;
+    var queue = (only && only.length ? only : links).slice();
+    if (!queue.length) return;
+    var total = queue.length;
     var done = 0;
-    var total = links.length;
-    var queue = links.slice();
+    setRunning(true);
+    setButtonProgress(0, total);
+
+    function alive() { return myRun === runSeq; }
 
     function step() {
+      if (!alive()) return;
       if (stopRequested || !queue.length) return finish();
       var link = queue.shift();
       var id = String(link.showid);
@@ -759,8 +930,11 @@
       render();
 
       return fetchShowHtml(link.url).then(function (payload) {
+        if (!alive()) return;
         results[id] = makeResult(payload);
       }).catch(function (err) {
+        if (!alive()) return;
+        if (stopRequested) { delete results[id]; return; }
         results[id] = {
           state: 'error',
           error: (err && err.message) || String(err),
@@ -768,9 +942,10 @@
           checkedAt: new Date().toISOString()
         };
       }).then(function () {
+        if (!alive()) return;
         done += 1;
         rowLink = buildBinding();
-        setButtonProgress(done, total);
+        if (!stopRequested) setButtonProgress(done, total);
         render();
         saveCache();
         return new Promise(function (resolve) { setTimeout(resolve, DELAY_BETWEEN); }).then(step);
@@ -778,13 +953,34 @@
     }
 
     function finish() {
+      if (!alive()) return;
+      var stopped = stopRequested;
+      stopRequested = false;
       rowLink = buildBinding();
       lastRunAt = Date.now();
-      setRunning(false);
-      setButtonIdle();
-      saveCache();
-      render();
-      showProblemIfAllFailed();
+
+      function settle() {
+        setRunning(false);
+        setButtonIdle();
+        saveCache();
+        render();
+        showProblemIfAllFailed();
+      }
+
+      // При отмене сначала откатываем полоску назад, потом возвращаем кнопку.
+      if (stopped) {
+        var settled = false;
+        var settleOnce = function () {
+          if (settled) return;
+          settled = true;
+          settle();
+        };
+        // Страховка, если анимация в фоновой вкладке не идёт.
+        setTimeout(settleOnce, 900);
+        rollBackProgress(settleOnce);
+      } else {
+        settle();
+      }
     }
 
     step();
@@ -858,15 +1054,70 @@
 
   /* ---------------- копирование ссылок ---------------- */
 
-  function markCopied(btn) {
-    if (!btn || !btn.classList) return;
+  function isIconButton(btn) {
+    return Boolean(btn && btn.classList && typeof btn.classList.contains === 'function' &&
+      btn.classList.contains('copy'));
+  }
+
+  /** Ссылка, которая стоит рядом с иконкой в той же ячейке. */
+  function linkNear(btn) {
+    var parent = btn && btn.parentNode;
+    if (!parent || typeof parent.querySelector !== 'function') return null;
+    return parent.querySelector('a.ticket');
+  }
+
+  /**
+   * Подсвечиваем кнопку на время копирования.
+   * У иконки текст не меняем: она остаётся на месте, зеленеет вместе с ссылкой
+   * и у курсора всплывает «Скопировано ✓». У текстовой кнопки на пару секунд
+   * появляется подпись вроде «Скопировано ✓».
+   */
+  function markCopied(btn, label, point) {
+    if (!btn || !btn.classList || typeof btn.classList.add !== 'function') return;
+    var icon = isIconButton(btn);
+    var link = icon ? linkNear(btn) : null;
+
     btn.classList.add('copied');
-    var old = btn.textContent;
-    btn.textContent = 'Скопировано';
-    setTimeout(function () {
+    if (link && link.classList) link.classList.add('copied');
+    if (label && !icon) {
+      if (btn._labelBeforeCopy == null) btn._labelBeforeCopy = btn.textContent;
+      btn.textContent = label;
+    }
+    if (icon && point) showCopyTip(point.x, point.y);
+
+    if (btn._copyTimer) clearTimeout(btn._copyTimer);
+    btn._copyTimer = setTimeout(function () {
       btn.classList.remove('copied');
-      btn.textContent = old;
-    }, 1600);
+      if (link && link.classList) link.classList.remove('copied');
+      if (btn._labelBeforeCopy != null) {
+        btn.textContent = btn._labelBeforeCopy;
+        btn._labelBeforeCopy = null;
+      }
+    }, icon ? 800 : 1400);
+  }
+
+  var copyTip = null;
+  var copyTipTimer = 0;
+
+  /** Всплывающая надпись «Скопировано ✓» над курсором. */
+  function showCopyTip(x, y) {
+    if (typeof document === 'undefined' || !document.body ||
+        typeof document.createElement !== 'function') return;
+    if (!copyTip) {
+      copyTip = document.createElement('div');
+      copyTip.className = 'copy-tip';
+      copyTip.textContent = 'Скопировано ✓';
+      document.body.appendChild(copyTip);
+    }
+    copyTip.style.left = Math.round(x + 2) + 'px';
+    copyTip.style.top = Math.round(y - 34) + 'px';
+    copyTip.classList.add('show');
+    if (typeof window !== 'undefined' && window.innerWidth && copyTip.offsetWidth) {
+      var maxLeft = window.innerWidth - copyTip.offsetWidth - 8;
+      if (x + 2 > maxLeft) copyTip.style.left = Math.round(maxLeft) + 'px';
+    }
+    clearTimeout(copyTipTimer);
+    copyTipTimer = setTimeout(function () { copyTip.classList.remove('show'); }, 900);
   }
 
   function legacyCopy(text) {
@@ -896,16 +1147,30 @@
   /** Если скопировать не вышло — выделяем текст, чтобы можно было нажать Ctrl+C */
   function selectBlockText(btn) {
     try {
-      var block = btn.closest ? btn.closest('.soc-block') : null;
-      var pre = block ? block.querySelector('.soc-text') : null;
-      if (pre && window.getSelection) {
+      var block = btn && btn.closest ? btn.closest('.soc-block') : null;
+      var field = block ? block.querySelector('.soc-text') : null;
+      if (field && typeof field.select === 'function') {
+        field.focus();
+        field.select();
+      } else if (field && window.getSelection) {
         var range = document.createRange();
-        range.selectNodeContents(pre);
+        range.selectNodeContents(field);
         var sel = window.getSelection();
         sel.removeAllRanges();
         sel.addRange(range);
       }
     } catch (e) { /* ничего не поделать */ }
+
+    // Иконку не превращаем в текст: она должна оставаться на месте.
+    if (isIconButton(btn)) {
+      var tip = btn.getAttribute ? btn.getAttribute('title') : null;
+      if (tip && btn.setAttribute) {
+        btn.setAttribute('title', 'Не удалось скопировать');
+        setTimeout(function () { btn.setAttribute('title', tip); }, 2500);
+      }
+      return;
+    }
+
     var old = btn.textContent;
     btn.textContent = 'Нажмите Ctrl+C';
     setTimeout(function () { btn.textContent = old; }, 2500);
@@ -917,8 +1182,8 @@
    * 2) старый добрый execCommand — работает и по file://,
    * 3) если совсем никак — выделяем текст и подсказываем Ctrl+C.
    */
-  function copyPlan(plain, btn, html) {
-    var done = function () { markCopied(btn); };
+  function copyPlan(plain, btn, html, label, point) {
+    var done = function () { markCopied(btn, label, point); };
 
     if (html && typeof ClipboardItem !== 'undefined' && typeof navigator !== 'undefined' &&
         navigator.clipboard && navigator.clipboard.write) {
@@ -927,7 +1192,7 @@
           'text/html': new Blob([html], { type: 'text/html' }),
           'text/plain': new Blob([plain], { type: 'text/plain' })
         });
-        navigator.clipboard.write([item]).then(done, function () { copyPlan(plain, btn, null); });
+        navigator.clipboard.write([item]).then(done, function () { copyPlan(plain, btn, null, label, point); });
         return;
       } catch (e) { /* переходим к обычному способу */ }
     }
@@ -942,8 +1207,14 @@
     selectBlockText(btn);
   }
 
-  function copyFromButton(btn) {
-    copyPlan(btn.getAttribute('data-copy'), btn, null);
+  /** Куда поставить всплывающую подсказку: точка клика. */
+  function pointOf(event) {
+    if (!event || typeof event.clientX !== 'number') return null;
+    return { x: event.clientX, y: event.clientY };
+  }
+
+  function copyFromButton(btn, event) {
+    copyPlan(btn.getAttribute('data-copy'), btn, null, null, pointOf(event));
   }
 
   function onCopyClick(event) {
@@ -951,7 +1222,7 @@
     while (node && node !== els.body) {
       if (node.classList && node.classList.contains('copy')) {
         event.preventDefault();
-        copyFromButton(node);
+        copyFromButton(node, event);
         return;
       }
       node = node.parentNode;
@@ -967,7 +1238,11 @@
       calendar: document.getElementById('calendar'),
       social: document.getElementById('social'),
       btnUpdate: document.getElementById('btnUpdate'),
+      btnLabel: document.getElementById('btnLabel'),
       btnStop: document.getElementById('btnStop'),
+      runArea: document.getElementById('runArea'),
+      segmented: document.getElementById('segmented'),
+      segThumb: document.getElementById('segThumb'),
       lastRun: document.getElementById('lastRun'),
       problem: document.getElementById('problem')
     };
@@ -992,13 +1267,39 @@
     rowLink = buildBinding();
     setButtonIdle();
     render();
+    positionThumb();
+    setTimeout(function () {
+      if (els.segmented && els.segmented.classList) els.segmented.classList.add('animate');
+    }, 0);
 
-    els.btnUpdate.addEventListener('click', runUpdate);
-    els.btnStop.addEventListener('click', function () { stopRequested = true; });
+    els.btnUpdate.addEventListener('click', function () {
+      if (!running) runUpdate();
+    });
+    els.btnUpdate.addEventListener('pointerdown', function (event) {
+      // Во время проверки клик по полосе не должен давать ни ряби, ни отмены.
+      if (running) return;
+      addRipple(els.runArea || els.btnUpdate, event);
+    });
+    els.btnStop.addEventListener('click', stopUpdate);
     els.body.addEventListener('click', onCopyClick);
-    if (els.social) els.social.addEventListener('click', onSocialCopy);
+    if (els.social) {
+      els.social.addEventListener('click', onSocialCopy);
+      els.social.addEventListener('keydown', onSocialKey);
+    }
+    if (typeof window.addEventListener === 'function') {
+      window.addEventListener('scroll', updateStuckHeader, { passive: true });
+      window.addEventListener('resize', function () {
+        updateStuckHeader();
+        positionThumb();
+      });
+    }
     var inputs = document.querySelectorAll('[data-show], input[name="mode"]');
-    for (var i = 0; i < inputs.length; i += 1) inputs[i].addEventListener('change', render);
+    for (var i = 0; i < inputs.length; i += 1) {
+      inputs[i].addEventListener('change', function () {
+        render();
+        positionThumb();
+      });
+    }
 
     initProxyBox();
 
@@ -1007,7 +1308,7 @@
     window.__tyuz = { render: render, getRows: function () { return rows; }, results: results,
       binding: function () { return rowLink; }, buildProxy: buildCustomProxy, version: VERSION,
       parseBest: parseBest, makeResult: makeResult,
-      socialText: socialText, copyPlan: copyPlan };
+      socialText: socialText, copyPlan: copyPlan, markCopied: markCopied };
 
     /* Данных ещё нет — сразу запускаем проверку, чтобы таблица не пустовала */
     var hasResults = Object.keys(results).some(function (id) { return results[id].state !== 'busy'; });
