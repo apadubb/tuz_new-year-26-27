@@ -556,7 +556,7 @@
   function socialHtml(shows) {
     var blocks = scheduleBlocks(shows, 'tg', SOCIAL_FORMATS.html);
     var schedule = blocks.length ? blocksToHtml(blocks) : escapeHtml(socialEmptyLine());
-    return '🎟 <b>Есть места!</b><br><br>' + TG_P1 + '<br><br>' + TG_P2 + '<br><br>' +
+    return '🎟 <b>Есть места!</b><br><br>' + TG_P1 + '<br><br>' + TG_P2 + '<br><br>' + TG_P3 + '<br><br>' +
       schedule + '<br><br>🍭 <b>Подарок по' + NB + 'купону</b><br>' +
       TG_COUPON_TEXT + '<br><br>' + TG_COUPON_TAIL;
   }
