@@ -543,7 +543,7 @@
     var schedule = blocks.length ? blocksToText(blocks) : socialEmptyLine();
 
     if (style === 'tg') {
-      return '🎟 **Есть места!**\n\n' + TG_P1 + '\n\n' + TG_P2 + '\n\n' + schedule +
+      return '🎟 **Есть места!**\n\n' + TG_P1 + '\n\n' + TG_P2 + '\n\n' + TG_P3 + '\n\n' + schedule +
         '\n\n🍭 **Подарок по' + NB + 'купону**\n' + TG_COUPON_TEXT + '\n\n' + TG_COUPON_TAIL;
     }
 
